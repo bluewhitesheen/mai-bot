@@ -63,7 +63,7 @@ async def choujoukyuu(message: discord.Message, args: str) -> None:
 
 @command("random")
 async def random(message: discord.Message, args: str) -> None:
-    await message.reply(random_song())
+    await message.reply(random_song(args))
 
 
 @command("greet")
