@@ -4,7 +4,8 @@ import re
 from pathlib import Path
 from typing import Optional
 
-from mai_bot.util import abbr_difficulty, is_utage
+from mai_bot.find_song import chart_label, song_header
+from mai_bot.util import abbr_difficulty, get_level, is_utage
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_JSON = BASE_DIR / "data.json"
@@ -39,45 +40,50 @@ def _is_intl_sheet(sheet) -> bool:
     return sheet.get("regions", {}).get("intl") is True
 
 
-def format_song(song) -> str:
-    name = song.get("songId", "")
-    artist = song.get("artist", "")
-    version = song.get("version", "")
-    return f"{name} - {artist} - {version}"
-
-
 def format_sheet(song, sheet) -> str:
-    chart_type = "DX" if sheet.get("type") == "dx" else "ST"
-    level = sheet.get("internalLevelValue") or 0
-    return f"{song.get('songId', '')} [{chart_type}] / {abbr_difficulty(sheet)} ({level:.1f})"
+    """與歌曲查詢相同的格式，但只列出抽到的那張譜面。"""
+    label = chart_label(sheet.get("type", ""), sheet.get("version", ""))
+    return f"{song_header(song)}\n{label}: {abbr_difficulty(sheet)} {get_level(sheet)}"
+
+
+def _playable_sheets(song) -> list:
+    """國際版有收錄、且不是宴譜的譜面。"""
+    return [
+        sheet
+        for sheet in song.get("sheets", [])
+        if sheet.get("type") != "utage" and _is_intl_sheet(sheet)
+    ]
 
 
 def random_song(arg: str = "", json_path: Path = DATA_JSON) -> str:
-    """隨機抽歌（排除日本限定與宴譜）；有參數時依定數抽譜面。"""
+    """隨機抽一張譜面（排除日本限定與宴譜）。
+
+    沒有參數時先隨機抽歌，再從該歌抽一個難度；有參數時從符合定數的譜面中抽。
+    """
     with open(json_path, "r", encoding="utf-8") as f:
         data = json.load(f)
-    songs = [song for song in data.get("songs", []) if not is_utage(song)]
+    songs = [
+        (song, sheets)
+        for song in data.get("songs", [])
+        if not is_utage(song) and (sheets := _playable_sheets(song))
+    ]
 
     if not arg.strip():
-        candidates = [
-            format_song(song)
-            for song in songs
-            if any(_is_intl_sheet(sheet) for sheet in song.get("sheets", []))
-        ]
-    else:
-        level_range = parse_level_range(arg)
-        if level_range is None:
-            return USAGE_MESSAGE
-        low, high = level_range
-        candidates = [
-            format_sheet(song, sheet)
-            for song in songs
-            for sheet in song.get("sheets", [])
-            if sheet.get("type") != "utage"
-            and _is_intl_sheet(sheet)
-            and low <= round(sheet.get("internalLevelValue") or 0, 1) <= high
-        ]
+        if not songs:
+            return NO_MATCH_MESSAGE
+        song, sheets = random.choice(songs)
+        return format_sheet(song, random.choice(sheets))
 
+    level_range = parse_level_range(arg)
+    if level_range is None:
+        return USAGE_MESSAGE
+    low, high = level_range
+    candidates = [
+        (song, sheet)
+        for song, sheets in songs
+        for sheet in sheets
+        if low <= round(sheet.get("internalLevelValue") or 0, 1) <= high
+    ]
     if not candidates:
         return NO_MATCH_MESSAGE
-    return random.choice(candidates)
+    return format_sheet(*random.choice(candidates))

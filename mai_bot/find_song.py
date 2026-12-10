@@ -9,6 +9,21 @@ DATA_JSON = BASE_DIR / "data.json"
 NO_MATCH_MESSAGE = "No matches found"
 
 
+def song_header(song) -> str:
+    """歌名 (分類, BPM xxx)"""
+    tags = abbr_variety(song.get("category", ""))
+    bpm = song.get("bpm")
+    if bpm is not None:
+        tags += f", BPM {bpm}"
+    return f"{song.get('songId', '')} ({tags})"
+
+
+def chart_label(sheet_type: str, version: str) -> str:
+    """ST(版本) 或 DX(版本)"""
+    prefix = "DX" if sheet_type == "dx" else "ST"
+    return f"{prefix}({abbr_version(version)})"
+
+
 def find_difficulties(
     song,
     difficulty_filter: Optional[AbstractSet[str]] = None,
@@ -37,10 +52,10 @@ def find_difficulties(
     dif_results = []
     if dif_st:
         dif_st = dif_st[::-1]
-        dif_results.append(f"ST({abbr_version(version_std)}): " + " / ".join(dif_st))
+        dif_results.append(f"{chart_label('std', version_std)}: " + " / ".join(dif_st))
     if dif_dx:
         dif_dx = dif_dx[::-1]
-        dif_results.append(f"DX({abbr_version(version_dx)}): " + " / ".join(dif_dx))
+        dif_results.append(f"{chart_label('dx', version_dx)}: " + " / ".join(dif_dx))
 
     return "\n".join(dif_results) if dif_results else "none"
 
@@ -59,31 +74,26 @@ def find_songs_by_keyword(
 
     for song in data.get("songs", []):
         song_id = song.get("songId", "")
-        song_variety = song.get("category", "")
         if keyword_lower in song_id.lower() and not is_utage(song):
             difficulties = find_difficulties(song, difficulty_filter=difficulty_filter)
             if difficulty_filter is not None and difficulties == "none":
                 continue
             if is_intl(song):
-                matches.append((song_id, song_variety, song.get("bpm"), difficulties, 0))
+                matches.append((song_id, song_header(song), difficulties, 0))
             elif is_jp(song):
-                matches.append((song_id, song_variety, song.get("bpm"), difficulties, 1))
+                matches.append((song_id, song_header(song), difficulties, 1))
 
     def sort_key(song_id: str) -> tuple[int, str]:
         sid = song_id.lower()
         return (0 if sid.startswith(keyword_lower) else 1, sid)
 
-    # item list: [song_id, song_variety, bpm, difficulties, 0=intl/1=jp]
-    matches.sort(key=lambda item: (sort_key(item[0]), item[4]))
+    # item list: [song_id, header, difficulties, 0=intl/1=jp]
+    matches.sort(key=lambda item: (sort_key(item[0]), item[3]))
 
     max_results = 5
     results = []
 
-    for song_id, song_variety, bpm, difficulties, region_type in matches[:max_results]:
-        tags = abbr_variety(song_variety)
-        if bpm is not None:
-            tags += f", BPM {bpm}"
-        header = f"{song_id} ({tags})"
+    for _song_id, header, difficulties, region_type in matches[:max_results]:
         if region_type == 1:
             header = f"[JAPAN_ONLY] {header}"
         results.append(f"{header}\n{difficulties}")
