@@ -1,0 +1,25 @@
+#!/bin/sh
+# Reject commit messages that credit an LLM / AI tool as a co-author.
+#
+# Enable once per clone:
+#   git config core.hooksPath tools/git-hooks
+
+msg_file="$1"
+
+# Ignore comment lines and anything below the scissors line (git commit -v).
+body=$(sed -e '/^# -\{24\} >8 -\{24\}$/,$d' -e '/^#/d' "$msg_file")
+
+ai='claude|anthropic|chatgpt|openai|gpt-?[0-9]|copilot|gemini|codex|cursor|devin|aider|deepseek|qwen|grok|mistral|llama'
+
+hits=$(printf '%s\n' "$body" | grep -inE \
+  -e "^[[:space:]]*co-(authored|developed)-by:.*($ai)" \
+  -e "generated (with|by) .*($ai)")
+
+if [ -n "$hits" ]; then
+  echo "commit-msg: AI co-author / attribution lines are not allowed:" >&2
+  printf '%s\n' "$hits" | sed 's/^/  line /' >&2
+  echo "Remove them and commit again." >&2
+  exit 1
+fi
+
+exit 0
