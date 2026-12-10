@@ -65,25 +65,28 @@ def find_songs_by_keyword(
             if difficulty_filter is not None and difficulties == "none":
                 continue
             if is_intl(song):
-                matches.append((song_id, song_variety, difficulties, 0))
+                matches.append((song_id, song_variety, song.get("bpm"), difficulties, 0))
             elif is_jp(song):
-                matches.append((song_id, song_variety, difficulties, 1))
+                matches.append((song_id, song_variety, song.get("bpm"), difficulties, 1))
 
     def sort_key(song_id: str) -> tuple[int, str]:
         sid = song_id.lower()
         return (0 if sid.startswith(keyword_lower) else 1, sid)
 
-    # item list: [song_id, song_variety, difficulties, 0=intl/1=jp]
-    matches.sort(key=lambda item: (sort_key(item[0]), item[3]))
+    # item list: [song_id, song_variety, bpm, difficulties, 0=intl/1=jp]
+    matches.sort(key=lambda item: (sort_key(item[0]), item[4]))
 
     max_results = 5
     results = []
 
-    for song_id, song_variety, difficulties, region_type in matches[:max_results]:
-        if region_type == 0:
-            results.append(f"{song_id} ({abbr_variety(song_variety)})\n{difficulties}")
-        elif region_type == 1:
-            results.append(f"[JAPAN_ONLY] {song_id} ({abbr_variety(song_variety)})\n{difficulties}")
+    for song_id, song_variety, bpm, difficulties, region_type in matches[:max_results]:
+        tags = abbr_variety(song_variety)
+        if bpm is not None:
+            tags += f", BPM {bpm}"
+        header = f"{song_id} ({tags})"
+        if region_type == 1:
+            header = f"[JAPAN_ONLY] {header}"
+        results.append(f"{header}\n{difficulties}")
 
     if len(matches) > max_results:
         results.append(f"符合條件之歌曲有 {len(matches)} 筆，僅顯示前五筆結果")
