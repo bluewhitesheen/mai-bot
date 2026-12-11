@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 from typing import AbstractSet, Optional
 
+from mai_bot.normalize import normalize_title
 from mai_bot.util import get_level, is_intl, is_jp, is_utage, abbr_difficulty, abbr_version, abbr_variety
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -69,25 +70,25 @@ def find_songs_by_keyword(
         data = json.load(f)
 
     matches = []
-    keyword_lower = keyword.lower()
-
+    # 比對用正規化後的字串，輸出仍用原歌名
+    keyword_norm = normalize_title(keyword)
 
     for song in data.get("songs", []):
         song_id = song.get("songId", "")
-        if keyword_lower in song_id.lower() and not is_utage(song):
+        song_norm = normalize_title(song_id)
+        if keyword_norm in song_norm and not is_utage(song):
             difficulties = find_difficulties(song, difficulty_filter=difficulty_filter)
             if difficulty_filter is not None and difficulties == "none":
                 continue
             if is_intl(song):
-                matches.append((song_id, song_header(song), difficulties, 0))
+                matches.append((song_norm, song_header(song), difficulties, 0))
             elif is_jp(song):
-                matches.append((song_id, song_header(song), difficulties, 1))
+                matches.append((song_norm, song_header(song), difficulties, 1))
 
-    def sort_key(song_id: str) -> tuple[int, str]:
-        sid = song_id.lower()
-        return (0 if sid.startswith(keyword_lower) else 1, sid)
+    def sort_key(song_norm: str) -> tuple[int, str]:
+        return (0 if song_norm.startswith(keyword_norm) else 1, song_norm)
 
-    # item list: [song_id, header, difficulties, 0=intl/1=jp]
+    # item list: [normalized song_id, header, difficulties, 0=intl/1=jp]
     matches.sort(key=lambda item: (sort_key(item[0]), item[3]))
 
     max_results = 5
