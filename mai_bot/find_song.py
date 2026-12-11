@@ -1,6 +1,6 @@
 import json
 from pathlib import Path
-from typing import AbstractSet, Optional
+from typing import AbstractSet, Callable, Optional
 
 from mai_bot.normalize import normalize_title
 from mai_bot.util import get_level, is_intl, is_jp, is_utage, abbr_difficulty, abbr_version, abbr_variety
@@ -61,6 +61,12 @@ def find_difficulties(
     return "\n".join(dif_results) if dif_results else "none"
 
 
+def is_subsequence(needle: str, haystack: str) -> bool:
+    """needle 的每個字元都依序出現在 haystack 中（不必相連）。"""
+    it = iter(haystack)
+    return all(c in it for c in needle)
+
+
 def find_songs_by_keyword(
     keyword: str,
     difficulty_filter: Optional[AbstractSet[str]] = None,
@@ -69,21 +75,28 @@ def find_songs_by_keyword(
     with open(json_path, "r", encoding="utf-8") as f:
         data = json.load(f)
 
-    matches = []
     # 比對用正規化後的字串，輸出仍用原歌名
     keyword_norm = normalize_title(keyword)
 
-    for song in data.get("songs", []):
-        song_id = song.get("songId", "")
-        song_norm = normalize_title(song_id)
-        if keyword_norm in song_norm and not is_utage(song):
-            difficulties = find_difficulties(song, difficulty_filter=difficulty_filter)
-            if difficulty_filter is not None and difficulties == "none":
-                continue
-            if is_intl(song):
-                matches.append((song_norm, song_header(song), difficulties, 0))
-            elif is_jp(song):
-                matches.append((song_norm, song_header(song), difficulties, 1))
+    def collect(is_match: Callable[[str], bool]) -> list:
+        found = []
+        for song in data.get("songs", []):
+            song_id = song.get("songId", "")
+            song_norm = normalize_title(song_id)
+            if is_match(song_norm) and not is_utage(song):
+                difficulties = find_difficulties(song, difficulty_filter=difficulty_filter)
+                if difficulty_filter is not None and difficulties == "none":
+                    continue
+                if is_intl(song):
+                    found.append((song_norm, song_header(song), difficulties, 0))
+                elif is_jp(song):
+                    found.append((song_norm, song_header(song), difficulties, 1))
+        return found
+
+    matches = collect(lambda song_norm: keyword_norm in song_norm)
+    if not matches:
+        # 子字串找不到時，改用縮寫比對：關鍵字的字元依序出現即可（例：幸隱 → 幸せになれる隠し…）
+        matches = collect(lambda song_norm: is_subsequence(keyword_norm, song_norm))
 
     def sort_key(song_norm: str) -> tuple[int, str]:
         return (0 if song_norm.startswith(keyword_norm) else 1, song_norm)
