@@ -1,12 +1,13 @@
 name: Auto merge data.json sync
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened]
+    branches: [main]
 
+# Merging uses the GitHub App token, so GITHUB_TOKEN only needs read access
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 concurrency:
   group: auto-merge-data-json
@@ -14,56 +15,35 @@ concurrency:
 
 jobs:
   validate:
+    # Only the sync branch of this repo; forks and other PRs are skipped
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'chore/sync-data-json'
     runs-on: ubuntu-latest
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
 
     steps:
-      - name: Validate PR source
-        env:
-          BASE_REPO: ${{ github.repository }}
-          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-          BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
-          HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
-        run: |
-          set -euo pipefail
-
-          if [ "$BASE_REPO" != "$HEAD_REPO" ]; then
-            echo "PR comes from a fork."
-            exit 1
-          fi
-
-          if [ "$BASE_BRANCH" != "main" ]; then
-            echo "PR does not target main."
-            exit 1
-          fi
-
-          if [ "$HEAD_BRANCH" != "chore/sync-data-json" ]; then
-            echo "Unexpected head branch."
-            exit 1
-          fi
-
       - name: Checkout PR
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
 
       - name: Check changed files
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
 
-          mapfile -t changed_files < <(
-            git diff --name-only "$BASE_SHA" "$HEAD_SHA"
-          )
+          # Three-dot diff: only what the PR changed, not newer commits on main
+          changes=$(git diff --no-renames --name-status "$BASE_SHA...$HEAD_SHA")
 
-          echo "Changed files:"
-          printf '  %s\n' "${changed_files[@]}"
+          echo "Changes:"
+          echo "$changes"
 
-          if [ "${#changed_files[@]}" -ne 1 ] || \
-              [ "${changed_files[0]}" != "data.json" ]; then
-            echo "PR must contain only data.json."
+          if [ "$changes" != $'M\tdata.json' ]; then
+            echo "PR must only modify data.json."
             exit 1
           fi
 
@@ -79,7 +59,23 @@ jobs:
             echo "Invalid updateTime format."
             exit 1
           fi
-      
+
+      - name: Check song count
+        run: |
+          set -euo pipefail
+
+          # Guard against broken upstream data: reject if over 10% of songs vanish
+          count='if (.songs | type) == "array" then (.songs | length) else 0 end'
+          old=$(git show "$BASE_SHA:data.json" | jq "$count")
+          new=$(jq "$count" data.json)
+
+          echo "Songs: $old -> $new"
+
+          if [ "$new" -eq 0 ] || [ "$new" -lt $((old * 9 / 10)) ]; then
+            echo "Song count dropped too much."
+            exit 1
+          fi
+
       - name: Generate GitHub App token
         id: app-token
         uses: actions/create-github-app-token@v2
@@ -89,15 +85,17 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: mai-bot
 
-      - name: Enable auto merge
+      - name: Merge PR
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          
+
+          # Refuse to merge if the branch moved after validation
           gh pr merge "$PR_NUMBER" \
             --repo "$REPO" \
             --squash \
+            --match-head-commit "$HEAD_SHA" \
             --delete-branch
