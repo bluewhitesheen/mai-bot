@@ -7,6 +7,8 @@ from mai_bot.util import get_level, is_intl, is_jp, is_utage, abbr_difficulty, a
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_JSON = BASE_DIR / "data.json"
+# 人工維護的別名：{"songId": ["別名一", "別名二", ...]}
+ALIASES_JSON = BASE_DIR / "aliases.json"
 NO_MATCH_MESSAGE = "No matches found"
 
 
@@ -16,7 +18,9 @@ def song_header(song) -> str:
     bpm = song.get("bpm")
     if bpm is not None:
         tags += f", BPM {bpm}"
-    return f"{song.get('songId', '')} ({tags})"
+    # 有一首歌的歌名就是一個全形空白，直接輸出會看不到
+    name = song.get("songId", "")
+    return f"{name if name.strip() else '（空白）'} ({tags})"
 
 
 def chart_label(sheet_type: str, version: str) -> str:
@@ -74,6 +78,8 @@ def find_songs_by_keyword(
 ) -> list[str]:
     with open(json_path, "r", encoding="utf-8") as f:
         data = json.load(f)
+    with open(ALIASES_JSON, "r", encoding="utf-8") as f:
+        aliases = json.load(f)
 
     # 比對用正規化後的字串，輸出仍用原歌名
     keyword_norm = normalize_title(keyword)
@@ -83,14 +89,16 @@ def find_songs_by_keyword(
         for song in data.get("songs", []):
             song_id = song.get("songId", "")
             song_norm = normalize_title(song_id)
-            if is_match(song_norm) and not is_utage(song):
+            # 別名與歌名同一層比對，否則 cosmic 會先被其他歌名攔截，找不到 CO5M1C R4ILR0AD
+            names = [song_norm, *map(normalize_title, aliases.get(song_id, []))]
+            if any(map(is_match, names)) and not is_utage(song):
                 difficulties = find_difficulties(song, difficulty_filter=difficulty_filter)
                 if difficulty_filter is not None and difficulties == "none":
                     continue
                 if is_intl(song):
-                    found.append((song_norm, song_header(song), difficulties, 0))
+                    found.append((names, song_header(song), difficulties, 0))
                 elif is_jp(song):
-                    found.append((song_norm, song_header(song), difficulties, 1))
+                    found.append((names, song_header(song), difficulties, 1))
         return found
 
     matches = collect(lambda song_norm: keyword_norm in song_norm)
@@ -98,16 +106,17 @@ def find_songs_by_keyword(
         # 子字串找不到時，改用縮寫比對：關鍵字的字元依序出現即可（例：幸隱 → 幸せになれる隠し…）
         matches = collect(lambda song_norm: is_subsequence(keyword_norm, song_norm))
 
-    def sort_key(song_norm: str) -> tuple[int, str]:
-        return (0 if song_norm.startswith(keyword_norm) else 1, song_norm)
+    def sort_key(names: list[str]) -> tuple[int, str]:
+        is_prefix = any(name.startswith(keyword_norm) for name in names)
+        return (0 if is_prefix else 1, names[0])
 
-    # item list: [normalized song_id, header, difficulties, 0=intl/1=jp]
+    # item list: [normalized song_id + aliases, header, difficulties, 0=intl/1=jp]
     matches.sort(key=lambda item: (sort_key(item[0]), item[3]))
 
     max_results = 5
     results = []
 
-    for _song_id, header, difficulties, region_type in matches[:max_results]:
+    for _names, header, difficulties, region_type in matches[:max_results]:
         if region_type == 1:
             header = f"[JAPAN_ONLY] {header}"
         results.append(f"{header}\n{difficulties}")

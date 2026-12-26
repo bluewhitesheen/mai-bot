@@ -20,9 +20,20 @@ KANJI_TO_TRADITIONAL = {
     "駆": "驅", "騒": "騷", "麦": "麥",
 }
 
-_KANJI_TABLE = str.maketrans(KANJI_TO_TRADITIONAL)
+# 造型字母 → 看起來像的英文字母（例：RONDØ → rondo），只列 casefold 後的小寫。
+# ä、é 這類帶變音符號的字母由 normalize_title 自動去除，不必列在這裡。
+# 數字替代字母（CO5M1C）會誤傷真正的數字，請改寫在 aliases.json。
+STYLIZED_TO_ASCII = {
+    "ø": "o", "φ": "o", "✪": "o", "λ": "a", "α": "a", "ξ": "e", "ε": "e", "∈": "e",
+    "χ": "x", "я": "r", "’": "'", "“": '"', "”": '"',
+}
+
+_CHAR_TABLE = str.maketrans(KANJI_TO_TRADITIONAL | STYLIZED_TO_ASCII)
+# 只去除拉丁文的變音符號；日文濁點（U+3099、U+309A）不在範圍內，か、が仍有區別
+_REMOVE_DIACRITICS = dict.fromkeys(range(0x0300, 0x0370))
 
 
 def normalize_title(s: str) -> str:
-    """搜尋比對用：全形轉半形（NFKC）、不分大小寫、日文漢字轉繁體。"""
-    return unicodedata.normalize("NFKC", s).casefold().translate(_KANJI_TABLE)
+    """搜尋比對用：全形轉半形、不分大小寫、去變音符號、造型字母轉英文、日文漢字轉繁體。"""
+    decomposed = unicodedata.normalize("NFKD", s).translate(_REMOVE_DIACRITICS)
+    return unicodedata.normalize("NFKC", decomposed).casefold().translate(_CHAR_TABLE)
